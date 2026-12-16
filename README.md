@@ -2,6 +2,8 @@
 
 ## Windows x64
 
+[单独下载 t1](dist/t1-Windows-x64.zip) · [单独下载 t2](dist/t2-Windows-x64.zip)。分别解压，启动各自的 exe。
+
 [下载 Windows 便携版](https://github.com/mrzht113/t1t2/raw/main/dist/t1t2-Windows-x64.zip)。完整解压后双击 Start.bat，或分别打开 t1.exe 和 t2.exe。已包含 Qt 5.15.2 和 MinGW 运行库。
 
 ## Linux
