@@ -1,5 +1,10 @@
 # t1 与 t2 本机聊天
 
+## Windows x64
+
+[下载 Windows 便携版](https://github.com/mrzht113/t1t2/raw/main/dist/t1t2-Windows-x64.zip)。完整解压后双击 Start.bat，或分别打开 t1.exe 和 t2.exe。已包含 Qt 5.15.2 和 MinGW 运行库。
+
+## Linux
 Linux x86-64 发行包在 Debian 13、Qt 5.15.15 上构建，动态链接系统 Qt。Debian 13 可安装运行依赖并在解压目录启动两端。
 
 ```sh
