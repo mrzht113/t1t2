@@ -12,14 +12,11 @@
 #include <QtNetwork>
 #include <QtConcurrent>
 #include <QtEndian>
+#include "restore.h"
 
 constexpr int localPort = 45100 + ROLE, peerPort = 45103 - ROLE;
 constexpr int chunk = 256 * 1024;
 const QString appName = QString("t%1").arg(ROLE);
-
-QString inbox() {
-    return QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) + "/" + appName;
-}
 
 QString normalizedSuffix(QString value) {
     value = value.trimmed();
@@ -119,10 +116,13 @@ Entry receive(qintptr descriptor, QString suffix) {
             return {"对方  ·  "+name,{}};
         }
         check(type == 'F' || type == 'I');
-        check(!name.contains(QRegularExpression(R"([/\\:\x00-\x1f])")) && name != "." && name != "..");
-        check(QDir().mkpath(inbox()));
-        QString path = inbox()+"/"+QUuid::createUuid().toString(QUuid::Id128).left(8)+"_"+receivedName(name,type,suffix);
-        QTemporaryFile file(inbox()+"/.part-XXXXXX");
+        check(validName(name));
+        check(QDir().mkpath(inbox(appName)));
+        const auto id = QUuid::createUuid().toString(QUuid::Id128);
+        const auto renamed = receivedName(name,type,suffix);
+        const auto saved = id.left(8) + "_" + renamed;
+        const auto path = inbox(appName) + "/" + saved;
+        QTemporaryFile file(inbox(appName)+"/.part-XXXXXX");
         check(file.open());
         QCryptographicHash hash(QCryptographicHash::Sha256);
         for (;;) {
@@ -141,6 +141,11 @@ Entry receive(qintptr descriptor, QString suffix) {
             check(file.write(data) == data.size());
         }
         check(file.flush() && file.rename(path));
+        if (renamed != name) {
+            if (!RenameLog().save(id, {{"role",appName}, {"saved",saved}, {"original",name},
+                                       {"sha256",hash.result()}, {"time",QDateTime::currentDateTimeUtc()}}))
+                throw QStringLiteral("无法保存后缀记录，请检查配置目录权限");
+        }
         file.setAutoRemove(false);
         sendFrame(s,"OK");
         return {"收到文件  ·  "+path,type == 'I' ? path : QString()};
@@ -203,7 +208,7 @@ public:
         outgoing.setMaxThreadCount(1);
         incoming.setMaxThreadCount(4);
         setWindowTitle(appName+"  |  本机聊天");
-        resize(590,500);
+        resize(660,500);
         setStyleSheet("QWidget{background:#f2f6fa;color:#183249;font-size:15px}"
                       "QPushButton,QLineEdit,QTextEdit{background:white;border:1px solid #ccdbe6;border-radius:8px;padding:9px}"
                       "QPushButton:hover{background:#def1f2} #send{background:#087970;color:white}");
@@ -230,9 +235,10 @@ public:
         button("文件",[this]{ send('F',QFileDialog::getOpenFileName(this,"发送文件")); });
         button("图片",[this]{ send('I',QFileDialog::getOpenFileName(this,"发送图片",{},"图片 (*.jpg *.jpeg *.png *.bmp *.gif *.webp)")); });
         button("接收目录",[]{
-            QDir().mkpath(inbox());
-            QDesktopServices::openUrl(QUrl::fromLocalFile(inbox()));
+            QDir().mkpath(inbox(appName));
+            QDesktopServices::openUrl(QUrl::fromLocalFile(inbox(appName)));
         });
+        button("恢复原后缀",[this]{ showRenameLog(this); });
         bar->addStretch();
         bar->addWidget(new QLabel("接收后缀"));
         auto extension = new QLineEdit(suffix);
