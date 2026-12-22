@@ -21,6 +21,22 @@ QString inbox() {
     return QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) + "/" + appName;
 }
 
+QString normalizedSuffix(QString value) {
+    value = value.trimmed();
+    if (value.isEmpty()) return "txt";
+    if (value.startsWith('.')) value.remove(0,1);
+    static const QRegularExpression valid(R"(\A[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9][A-Za-z0-9_-]*)*\z)");
+    if (value.size() > 32 || !valid.match(value).hasMatch()) return {};
+    return value;
+}
+
+QString receivedName(QString name, char type, const QString &suffix) {
+    if (type != 'F') return name;
+    int dot = name.lastIndexOf('.');
+    if (dot > 0) name.truncate(dot);
+    return name + "." + suffix;
+}
+
 // Each connection carries one message. Frames use a big-endian byte count.
 void check(bool ok) {
     if (!ok) throw QStringLiteral("连接中断、数据无效或文件读写失败");
@@ -89,7 +105,7 @@ Entry transmit(char type, QString value) {
     }
 }
 
-Entry receive(qintptr descriptor) {
+Entry receive(qintptr descriptor, QString suffix) {
     try {
         QTcpSocket s;
         check(s.setSocketDescriptor(descriptor));
@@ -105,7 +121,7 @@ Entry receive(qintptr descriptor) {
         check(type == 'F' || type == 'I');
         check(!name.contains(QRegularExpression(R"([/\\:\x00-\x1f])")) && name != "." && name != "..");
         check(QDir().mkpath(inbox()));
-        QString path = inbox()+"/"+QUuid::createUuid().toString(QUuid::Id128).left(8)+"_"+name;
+        QString path = inbox()+"/"+QUuid::createUuid().toString(QUuid::Id128).left(8)+"_"+receivedName(name,type,suffix);
         QTemporaryFile file(inbox()+"/.part-XXXXXX");
         check(file.open());
         QCryptographicHash hash(QCryptographicHash::Sha256);
@@ -141,6 +157,8 @@ public:
 
 class Chat : public QWidget {
     Server server;
+    QSettings settings{"T1T2", appName};
+    QString suffix = normalizedSuffix(settings.value("receiveSuffix").toString());
     QTextEdit *history = new QTextEdit;
     QLineEdit *input = new QLineEdit;
     QThreadPool incoming, outgoing;
@@ -191,8 +209,9 @@ public:
                       "QPushButton:hover{background:#def1f2} #send{background:#087970;color:white}");
         auto layout = new QVBoxLayout(this);
         layout->setContentsMargins(18,18,18,18);
+        if (suffix.isEmpty()) suffix = "txt";
         server.acceptSocket = [this](qintptr fd) {
-            track(QtConcurrent::run(&incoming,receive,fd));
+            track(QtConcurrent::run(&incoming,receive,fd,suffix));
         };
         bool ready = server.listen(QHostAddress::LocalHost,localPort);
         layout->addWidget(new QLabel(QString("<b>%1</b>　 本机 127.0.0.1:%2　 对方端口 %3")
@@ -215,6 +234,24 @@ public:
             QDesktopServices::openUrl(QUrl::fromLocalFile(inbox()));
         });
         bar->addStretch();
+        bar->addWidget(new QLabel("接收后缀"));
+        auto extension = new QLineEdit(suffix);
+        extension->setObjectName("receiveSuffix");
+        extension->setPlaceholderText("txt");
+        extension->setFixedWidth(112);
+        extension->setToolTip("回车或移开焦点保存，留空恢复 txt。仅改文件名，图片按钮发送的图片保留原后缀。");
+        bar->addWidget(extension);
+        connect(extension,&QLineEdit::editingFinished,this,[this,extension] {
+            const auto value = normalizedSuffix(extension->text());
+            if (value.isEmpty()) {
+                showEntry({"后缀无效，仍使用 ." + suffix + "。请输入如 txt、.csv 或 tar.gz 的后缀，最多 32 个字符。",{}});
+            } else if (value != suffix) {
+                suffix = value;
+                settings.setValue("receiveSuffix",suffix);
+                showEntry({"新接收的文件将保存为 ." + suffix + "，文件内容保持不变。",{}});
+            }
+            extension->setText(suffix);
+        });
         auto row = new QHBoxLayout;
         layout->addLayout(row);
         input->setPlaceholderText("输入消息，按回车发送");

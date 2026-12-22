@@ -4,6 +4,12 @@
 
 int main(int argc, char **argv) {
     QApplication app(argc,argv);
+    check(normalizedSuffix("") == "txt");
+    check(normalizedSuffix(" .csv ") == "csv");
+    check(normalizedSuffix("../bad").isEmpty());
+    check(receivedName("report.v2.bin",'F',"txt") == "report.v2.txt");
+    check(receivedName("data",'F',"tar.gz") == "data.tar.gz");
+    check(receivedName("图.png",'I',"txt") == "图.png");
     QImage img(20,20,QImage::Format_RGB32);
     img.fill(Qt::blue);
     check(img.save("图.png"));
