@@ -13,6 +13,10 @@ inline QString inbox(const QString &role) {
     return QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) + "/" + role;
 }
 
+inline QString duplicateFolder(const QString &id) {
+    return "重复-" + id.left(8);
+}
+
 inline bool validName(const QString &name) {
     static const QRegularExpression forbidden(R"([/\\:\x00-\x1f])");
     if (name.isEmpty() || name == "." || name == ".." || name.contains(forbidden)) return false;
@@ -48,12 +52,20 @@ inline QString restoreFile(const QString &id) {
     const auto role = record.value("role").toString();
     const auto saved = record.value("saved").toString();
     const auto original = record.value("original").toString();
+    const auto folder = record.value("folder").toString();
+    // Version 1.2 used a filename prefix instead of a separate folder.
+    const bool legacy = !record.contains("folder");
     if ((role != "t1" && role != "t2") || !validName(saved) || !validName(original)
-        || !saved.startsWith(id.left(8) + "_") || record.contains("restored"))
+        || (legacy && !saved.startsWith(id.left(8) + "_"))
+        || (!folder.isEmpty() && (folder != duplicateFolder(id) || !validName(folder)))
+        || record.contains("restored"))
         return "记录无效或文件已恢复，请刷新列表。";
 
-    const QString source = inbox(role) + "/" + saved;
-    const QString target = inbox(role) + "/" + original;
+    QDir dir(inbox(role));
+    if (!folder.isEmpty() && (QFileInfo(dir.filePath(folder)).isSymLink() || !dir.cd(folder)))
+        return "找不到原接收目录，或该目录已被替换。";
+    const QString source = dir.filePath(saved);
+    const QString target = dir.filePath(original);
     QFile file(source);
     if (!QFileInfo(source).isFile() || QFileInfo(source).isSymLink() || !file.open(QIODevice::ReadOnly))
         return "找不到接收文件或无法读取，请确认文件仍在接收目录。";
@@ -107,7 +119,8 @@ inline void showRenameLog(QWidget *parent) {
         for (const auto &id : log.keys()) {
             const auto r = log.get(id);
             const auto role = r.value("role").toString();
-            const auto saved = r.value("saved").toString();
+            const auto folder = r.value("folder").toString();
+            const auto saved = (folder.isEmpty() ? QString() : folder + "/") + r.value("saved").toString();
             const auto original = r.value("original").toString();
             const auto time = r.value("time").toDateTime().toLocalTime().toString("yyyy-MM-dd HH:mm:ss");
             const bool done = r.contains("restored");

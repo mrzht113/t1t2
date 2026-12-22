@@ -1,3 +1,4 @@
+#include <QCheckBox>
 #include <QTextCursor>
 #include <QImageReader>
 #include <QDesktopServices>
@@ -28,7 +29,9 @@ QString normalizedSuffix(QString value) {
 }
 
 QString receivedName(QString name, char type, const QString &suffix) {
-    if (type != 'F') return name;
+    if (type != 'F' || suffix.isEmpty()) return name;
+    if (name.lastIndexOf('.') > 0 && QFileInfo(name).suffix().compare(suffix, Qt::CaseInsensitive) == 0)
+        return name;
     int dot = name.lastIndexOf('.');
     if (dot > 0) name.truncate(dot);
     return name + "." + suffix;
@@ -119,9 +122,8 @@ Entry receive(qintptr descriptor, QString suffix) {
         check(validName(name));
         check(QDir().mkpath(inbox(appName)));
         const auto id = QUuid::createUuid().toString(QUuid::Id128);
-        const auto renamed = receivedName(name,type,suffix);
-        const auto saved = id.left(8) + "_" + renamed;
-        const auto path = inbox(appName) + "/" + saved;
+        const auto saved = receivedName(name,type,suffix);
+        check(validName(saved));
         QTemporaryFile file(inbox(appName)+"/.part-XXXXXX");
         check(file.open());
         QCryptographicHash hash(QCryptographicHash::Sha256);
@@ -140,13 +142,27 @@ Entry receive(qintptr descriptor, QString suffix) {
             hash.addData(data);
             check(file.write(data) == data.size());
         }
-        check(file.flush() && file.rename(path));
-        if (renamed != name) {
-            if (!RenameLog().save(id, {{"role",appName}, {"saved",saved}, {"original",name},
-                                       {"sha256",hash.result()}, {"time",QDateTime::currentDateTimeUtc()}}))
+        check(file.flush());
+        QString path;
+        {
+            // Serialize destination selection across concurrent incoming transfers.
+            static QMutex destinations;
+            QMutexLocker lock(&destinations);
+            QDir dir(inbox(appName));
+            QString folder;
+            if (dir.exists(saved) || dir.exists(name) || QFileInfo(dir.filePath(saved)).isSymLink()
+                || QFileInfo(dir.filePath(name)).isSymLink()) {
+                folder = duplicateFolder(id);
+                check(dir.mkdir(folder) && dir.cd(folder));
+            }
+            path = dir.filePath(saved);
+            check(file.rename(path));
+            if (saved != name && !RenameLog().save(id, {
+                    {"role",appName}, {"folder",folder}, {"saved",saved}, {"original",name},
+                    {"sha256",hash.result()}, {"time",QDateTime::currentDateTimeUtc()}}))
                 throw QStringLiteral("无法保存后缀记录，请检查配置目录权限");
+            file.setAutoRemove(false);
         }
-        file.setAutoRemove(false);
         sendFrame(s,"OK");
         return {"收到文件  ·  "+path,type == 'I' ? path : QString()};
     } catch (const QString &error) {
@@ -208,15 +224,17 @@ public:
         outgoing.setMaxThreadCount(1);
         incoming.setMaxThreadCount(4);
         setWindowTitle(appName+"  |  本机聊天");
-        resize(660,500);
+        resize(740,500);
         setStyleSheet("QWidget{background:#f2f6fa;color:#183249;font-size:15px}"
                       "QPushButton,QLineEdit,QTextEdit{background:white;border:1px solid #ccdbe6;border-radius:8px;padding:9px}"
                       "QPushButton:hover{background:#def1f2} #send{background:#087970;color:white}");
         auto layout = new QVBoxLayout(this);
         layout->setContentsMargins(18,18,18,18);
         if (suffix.isEmpty()) suffix = "txt";
-        server.acceptSocket = [this](qintptr fd) {
-            track(QtConcurrent::run(&incoming,receive,fd,suffix));
+        auto keep = new QCheckBox("保留原后缀");
+        keep->setChecked(settings.value("keepSuffix",false).toBool());
+        server.acceptSocket = [this,keep](qintptr fd) {
+            track(QtConcurrent::run(&incoming,receive,fd,keep->isChecked() ? QString() : suffix));
         };
         bool ready = server.listen(QHostAddress::LocalHost,localPort);
         layout->addWidget(new QLabel(QString("<b>%1</b>　 本机 127.0.0.1:%2　 对方端口 %3")
@@ -247,6 +265,12 @@ public:
         extension->setFixedWidth(112);
         extension->setToolTip("回车或移开焦点保存，留空恢复 txt。仅改文件名，图片按钮发送的图片保留原后缀。");
         bar->addWidget(extension);
+        bar->addWidget(keep);
+        extension->setDisabled(keep->isChecked());
+        connect(keep,&QCheckBox::toggled,this,[this,extension](bool checked) {
+            extension->setDisabled(checked);
+            settings.setValue("keepSuffix",checked);
+        });
         connect(extension,&QLineEdit::editingFinished,this,[this,extension] {
             const auto value = normalizedSuffix(extension->text());
             if (value.isEmpty()) {

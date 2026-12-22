@@ -9,13 +9,21 @@ int roundTrip(const QString &sample) {
     const QString path = temp.filePath(name);
     const QString peer = ROLE == 1 ? "t2" : "t1";
     if (!temp.isValid() || !QFile::copy(sample,path)) return 2;
-    if (!transmit('F',path).text.startsWith("我")) return 3;
+    for (int i = 0; i < 2; ++i)
+        if (!transmit('F',path).text.startsWith("我")) return 3;
+    QSet<QString> directories;
     RenameLog log;
     for (const auto &id : log.keys()) {
         const auto record = log.get(id);
         if (record.value("original") != name || record.value("role") != peer) continue;
-        const auto source = inbox(peer) + "/" + record.value("saved").toString();
-        const auto target = inbox(peer) + "/" + name;
+        const QString folder = record.value("folder").toString();
+        QDir dir(inbox(peer));
+        if (!folder.isEmpty() && (folder != duplicateFolder(id) || !dir.cd(folder))) return 9;
+        directories.insert(folder);
+        const auto saved = record.value("saved").toString();
+        if (QFileInfo(saved).completeBaseName() != QFileInfo(name).completeBaseName()) return 10;
+        const auto source = dir.filePath(saved);
+        const auto target = dir.filePath(name);
         QFile conflict(target);
         if (!conflict.open(QIODevice::NewOnly | QIODevice::WriteOnly)) return 4;
         conflict.close();
@@ -25,9 +33,9 @@ int roundTrip(const QString &sample) {
         QFile restored(target), original(path);
         if (QFile::exists(source) || !restored.open(QIODevice::ReadOnly)
             || !original.open(QIODevice::ReadOnly) || !RenameLog().get(id).contains("restored")) return 6;
-        return restored.readAll() == original.readAll() ? 0 : 7;
+        if (restored.readAll() != original.readAll()) return 7;
     }
-    return 8;
+    return directories.contains(QString()) && directories.size() == 2 ? 0 : 8;
 }
 
 int main(int argc, char **argv) {
@@ -39,6 +47,8 @@ int main(int argc, char **argv) {
     check(normalizedSuffix("../bad").isEmpty());
     check(receivedName("report.v2.bin",'F',"txt") == "report.v2.txt");
     check(receivedName("data",'F',"tar.gz") == "data.tar.gz");
+    check(receivedName("文档.zip",'F',{}) == "文档.zip");
+    check(receivedName("a.TXT",'F',"txt") == "a.TXT");
     check(receivedName("图.png",'I',"txt") == "图.png");
     QImage img(20,20,QImage::Format_RGB32);
     img.fill(Qt::blue);
